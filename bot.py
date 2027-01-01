@@ -58,6 +58,19 @@ def is_admin(user_id):
 CARD_NUMBER = "6262 7300 6521 3151"
 CARD_NAME = "Boqijonov Nurislom"
 
+# ========================================================================
+# LOYIHA YOPILDI: yangi to'lov va yangi bepul balans YO'Q.
+# Faqat obunasi AKTIV (avval to'lagan) foydalanuvchilar muddati tugaguncha ishlatadi.
+# Qayta yoqish kerak bo'lsa - shu bayroqni False qiling.
+# ========================================================================
+LOYIHA_YOPIQ = True
+YOPIQ_XABAR = (
+    "🔒 <b>Loyiha yopildi</b>\n\n"
+    "InstaDoctor yangi to'lovlarni va yangi tahlillarni qabul qilmaydi.\n"
+    "Obunasi <b>aktiv</b> foydalanuvchilar muddati tugaguncha ishlatishда davom etadilar.\n\n"
+    "Ko'rsatgan ishonchingiz uchun rahmat! 🙏"
+)
+
 # Obuna (1 oylik): narx (so'm) va kun
 SUB_PRICE = 29900
 SUB_DAYS = 30
@@ -348,6 +361,22 @@ def init_db():
                                  ("tokens", "INTEGER DEFAULT 0"),
                                  ("narx", "REAL DEFAULT 0")]:
                     cur.execute(f"ALTER TABLE analyses ADD COLUMN IF NOT EXISTS {col} {typ}")
+        # ===== LOYIHA YOPIQ: bir martalik tozalash =====
+        # Hamma BEPUL balansni 0 qilamiz (juma ham). Obuna (sub_until) va
+        # sotib olingan premium_balance TEGILMAYDI - to'laganlar ishlatadi.
+        # Promolar (marafon/aksiya/avto-sotuv) o'chiriladi.
+        if LOYIHA_YOPIQ and get_setting("yopildi_migr_v1", "0") != "1":
+            try:
+                _db_execute("UPDATE users SET balance = 0 WHERE balance <> 0")
+                _db_execute("UPDATE users SET juma_balance = 0 WHERE juma_balance <> 0")
+                for _k in ("marafon_aktiv", "auto_aksiya", "juma_aksiya",
+                           "avto_sotuv_aktiv", "avto_segment_aktiv",
+                           "tarif7_aksiya", "hisobot_aktiv"):
+                    set_setting(_k, "off")
+                set_setting("yopildi_migr_v1", "1")
+                logger.info("LOYIHA YOPIQ: bepul balanslar 0 qilindi, promolar o'chirildi")
+            except Exception as _e:
+                logger.error(f"Yopilish migratsiyasi xato: {_e}")
         logger.info("PostgreSQL baza tayyor (jadvallar mavjud)")
     except Exception as e:
         logger.error(f"init_db xato: {e}")
@@ -356,10 +385,12 @@ def init_db():
 def save_user(user_id, username, first_name):
     # Yangi foydalanuvchiga FREE_TRIAL ta BEPUL tahlil. ON CONFLICT DO NOTHING
     # tufayli faqat BIRINCHI marta beriladi - qayta /start bossa qayta berilmaydi.
+    # LOYIHA YOPIQ: yangi foydalanuvchiga bepul tahlil berilmaydi (0).
+    _boshlangich = 0 if LOYIHA_YOPIQ else FREE_TRIAL
     _db_execute(
         "INSERT INTO users (user_id, username, first_name, joined, balance) "
         "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (user_id) DO NOTHING",
-        (user_id, username or "", first_name or "", datetime.now().strftime("%Y-%m-%d %H:%M"), FREE_TRIAL)
+        (user_id, username or "", first_name or "", datetime.now().strftime("%Y-%m-%d %H:%M"), _boshlangich)
     )
 
 
@@ -376,6 +407,9 @@ def get_balance(user_id):
 
 
 def add_balance(user_id, amount):
+    # LOYIHA YOPIQ: yangi bepul balans berilmaydi (musbat qo'shishlar bloklanadi).
+    if LOYIHA_YOPIQ and amount > 0:
+        return
     # Foydalanuvchi bazada bo'lmasa ham ishlashi uchun avval qatorini yaratamiz
     _db_execute(
         "INSERT INTO users (user_id, username, first_name, joined, balance) "
@@ -408,6 +442,10 @@ def is_blocked(user_id):
 
 
 def add_premium_balance(user_id, amount):
+    # LOYIHA YOPIQ: yangi premium balans berilmaydi (musbat qo'shishlar bloklanadi).
+    # Manfiy (yechish, -1) ishlayveradi — avval sotib olganlar balansini ishlata oladi.
+    if LOYIHA_YOPIQ and amount > 0:
+        return
     _db_execute(
         "INSERT INTO users (user_id, username, first_name, joined, balance) "
         "VALUES (%s, '', '', %s, 0) ON CONFLICT (user_id) DO NOTHING",
@@ -508,6 +546,10 @@ def has_access(user_id):
         return 'sub'
     if get_premium_balance(user_id) > 0:
         return 'sub'   # premium balans = to'liq premium (hook, ovoz ochiq)
+    # LOYIHA YOPIQ: faqat aktiv obuna / sotib olingan premium ishlaydi.
+    # Bepul (credit), VIP va juma kirishlari o'chirilgan.
+    if LOYIHA_YOPIQ:
+        return 'none'
     # VIP aktiv va video limiti qolgan bo'lsa
     if vip_aktivmi(user_id) and vip_limit_qoldi(user_id, 'video') > 0:
         return 'vip'
@@ -2372,6 +2414,15 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
     data = query.data
 
+    # LOYIHA YOPIQ: barcha sotib olish / to'lov tugmalarini bloklaymiz.
+    # (obuna tanlash, Payme, Click, karta, renewal, 7-kun, 1-martalik — hammasi)
+    if LOYIHA_YOPIQ and (
+        data.startswith(('buy_', 'pm_', 'cl_', 'card_'))
+        or data in ('obuna', 'obuna_taklif', 'sotib_ol', 'tolov', 'premium', 'tarif7')
+    ) and not data.startswith('chok_'):
+        await query.message.reply_text(YOPIQ_XABAR, parse_mode="HTML")
+        return
+
     if data == 'boshlash':
         # "Boshlash" tugmasi (yangilik xabaridan) - til tanlashni ko'rsatadi (menyu yangilanadi)
         await query.message.reply_text("🌐 Tilni tanlang / Выберите язык:", reply_markup=lang_keyboard())
@@ -3968,6 +4019,9 @@ async def precheckout_handler(update: Update, context: ContextTypes.DEFAULT_TYPE
     """Payme pre-checkout: to'lovni tasdiqlaymiz (10 soniya ichida javob berish shart)."""
     q = update.pre_checkout_query
     try:
+        if LOYIHA_YOPIQ:
+            await q.answer(ok=False, error_message="Loyiha yopildi. To'lovlar qabul qilinmaydi.")
+            return
         if q.invoice_payload in ("sub_1month", "one_1", "test_7day"):
             await q.answer(ok=True)
         else:
@@ -9515,6 +9569,10 @@ def _payme_handle(body):
 
 def _payme_activate(uid, pkg, amount):
     """To'lov tasdiqlangach obuna/balans beradi + tabrik (fireworks) yuboradi."""
+    # LOYIHA YOPIQ: hech qanday to'lov faollashtirilmaydi (balans/obuna berilmaydi).
+    if LOYIHA_YOPIQ:
+        logger.info(f"LOYIHA YOPIQ - to'lov faollashtirilmadi (uid={uid}, pkg={pkg})")
+        return
     celebrate_key = None
     until = None
     try:
@@ -9578,6 +9636,12 @@ async def payme_web_handler(request):
     except Exception:
         body = {}
     req_id = body.get("id") if isinstance(body, dict) else None
+    # LOYIHA YOPIQ: har qanday Payme operatsiyasini rad etamiz (pul yechilmasin).
+    if LOYIHA_YOPIQ:
+        return web.json_response(
+            _payme_error(req_id, -31008, "Loyiha yopildi"),
+            status=200
+        )
     if not _payme_check_auth(auth):
         return web.json_response(
             _payme_error(req_id, PAYME_ERR_AUTH, "Avtorizatsiya xatosi"),
@@ -10101,6 +10165,9 @@ async def click_web_handler(request):
         data = dict(data)
     except Exception:
         data = {}
+    # LOYIHA YOPIQ: Click operatsiyalarini rad etamiz (pul yechilmasin).
+    if LOYIHA_YOPIQ:
+        return web.json_response({"error": -9, "error_note": "Loyiha yopildi"}, status=200)
     try:
         result = await asyncio.to_thread(_click_handle, data)
     except Exception as e:
