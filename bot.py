@@ -1131,13 +1131,12 @@ PROMPT_PROFILE_RU = """Ты опытный, объективный экспер�
 TEXTS = {
     'uz': {
         'welcome': (
-            "🩺 <b>InstaDoctor'ga xush kelibsiz!</b>\n\n"
-            "Videolaringizni AI tahlil qiladi — <b>hook, mazmun, yakun, vizual va audio</b>ni "
-            "tekshirib, kuchli va zaif joylarini aniq ko'rsatadi 📊\n\n"
-            "🎁 <b>Sizga 2 ta BEPUL PREMIUM tahlil sovg'a!</b>\n"
-            "(kuchaytirish, tayyor hook — hammasi bilan)\n\n"
-            "📅 Va <b>har hafta 3 ta bepul tahlil</b> doim ochiq.\n\n"
-            "👇 Birinchi videongizni hoziroq yuboring!"
+            "🩺 <b>InstaDoctor</b>\n\n"
+            "🔒 Afsuski, loyiha <b>yopildi</b> — yangi ro'yxatdan o'tish, "
+            "bepul tahlillar va yangi to'lovlar qabul qilinmaydi.\n\n"
+            "Avval obuna bo'lgan foydalanuvchilar o'z muddati tugaguncha "
+            "ishlatishda davom etadilar.\n\n"
+            "Ko'rsatgan qiziqishingiz uchun rahmat! 🙏"
         ),
         'gift_new': ("🎁 SOVG'A! Sizga 1 ta BEPUL tahlil berildi!\n\n"
                      "🎬 Hoziroq videongizni yuboring va sun'iy intellekt tahlilini "
