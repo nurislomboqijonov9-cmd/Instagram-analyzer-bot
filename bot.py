@@ -377,6 +377,36 @@ def init_db():
                 logger.info("LOYIHA YOPIQ: bepul balanslar 0 qilindi, promolar o'chirildi")
             except Exception as _e:
                 logger.error(f"Yopilish migratsiyasi xato: {_e}")
+        # ===== LOYIHA YOPIQ v2: to'lamagan / muddati tugagan premium balansni 0 =====
+        # Qoladi faqat: (a) obunasi AKTIV, yoki (b) oxirgi 30 kunda real to'lov qilgan.
+        # Qolgani (bepul sovg'a + muddati o'tgan 1-martaliklar) -> premium_balance = 0.
+        if LOYIHA_YOPIQ and get_setting("yopildi_migr_v2", "0") != "1":
+            try:
+                now2 = datetime.now()
+                chegara = (now2 - timedelta(days=30)).strftime("%Y-%m-%d %H:%M")
+                recent = set()
+                for rr in (_db_execute(
+                        "SELECT DISTINCT user_id FROM payments WHERE status='approved' AND created >= %s",
+                        (chegara,), fetch='all') or []):
+                    recent.add(rr[0])
+                prem_users = _db_execute(
+                    "SELECT user_id, sub_until FROM users WHERE COALESCE(premium_balance,0) > 0",
+                    fetch='all') or []
+                to_zero = []
+                for _uid, _su in prem_users:
+                    _d = _parse_dt(_su) if _su else None
+                    if _d and _d > now2:
+                        continue          # obunasi aktiv - qoldiramiz
+                    if _uid in recent:
+                        continue          # oxirgi 30 kunda to'lagan - qoldiramiz
+                    to_zero.append(_uid)
+                if to_zero:
+                    _db_execute("UPDATE users SET premium_balance = 0 WHERE user_id = ANY(%s)", (to_zero,))
+                set_setting("yopildi_migr_v2", "1")
+                logger.info(f"LOYIHA YOPIQ v2: {len(to_zero)} ta premium 0 qilindi "
+                            f"(qoldi: aktiv obuna + oxirgi 30 kun to'lovchilar)")
+            except Exception as _e:
+                logger.error(f"Yopilish v2 migratsiyasi xato: {_e}")
         logger.info("PostgreSQL baza tayyor (jadvallar mavjud)")
     except Exception as e:
         logger.error(f"init_db xato: {e}")
