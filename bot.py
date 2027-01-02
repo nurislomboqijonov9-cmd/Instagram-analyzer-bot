@@ -4998,6 +4998,43 @@ async def kim_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"👤 ID {uid} — username va ism yo'q.")
 
 
+async def muddat_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin: aktiv obunalar soni va ENG OXIRGI obuna tugash sanasi.
+    Loyiha yopilgach - qachon to'liq o'chirish mumkinligini ko'rsatadi."""
+    if not is_admin(update.effective_user.id):
+        return
+    rows = _db_execute(
+        "SELECT sub_until FROM users WHERE sub_until IS NOT NULL AND sub_until <> ''",
+        fetch='all') or []
+    now = datetime.now()
+    aktiv = []
+    for r in rows:
+        d = _parse_dt(r[0])
+        if d and d > now:
+            aktiv.append(d)
+    prem = _db_execute("SELECT COUNT(*) FROM users WHERE COALESCE(premium_balance,0) > 0", fetch='one')
+    prem_n = prem[0] if prem else 0
+    if aktiv:
+        oxirgi = max(aktiv)
+        qolgan = (oxirgi - now).days
+        text = (
+            "📆 OBUNA MUDDATLARI\n\n"
+            f"👑 Aktiv obuna: {len(aktiv)} ta\n"
+            f"💎 Premium balansli: {prem_n} ta\n\n"
+            f"🔚 Eng oxirgi obuna tugaydi: {oxirgi.strftime('%Y-%m-%d')}\n"
+            f"⏳ Bugundan ~{qolgan} kun qoldi\n\n"
+            "Shu sanadan keyin hech kim ishlata olmaydi — Railway'ni to'liq o'chirsangiz bo'ladi."
+        )
+    else:
+        text = (
+            "📆 OBUNA MUDDATLARI\n\n"
+            "👑 Aktiv obuna: 0 ta\n"
+            f"💎 Premium balansli: {prem_n} ta\n\n"
+            "✅ Aktiv obuna qolmagan — Railway'ni hoziroq to'liq o'chirsangiz bo'ladi."
+        )
+    await update.message.reply_text(text)
+
+
 async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update.effective_user.id):
         return
@@ -11314,6 +11351,7 @@ def main():
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CommandHandler("til", til_command))
     app.add_handler(CommandHandler("admin", admin_command))
+    app.add_handler(CommandHandler("muddat", muddat_command))
     app.add_handler(CommandHandler("kim", kim_command))
     app.add_handler(CommandHandler("berobuna", berobuna_command))
     app.add_handler(CommandHandler("berbalans", berbalans_command))
